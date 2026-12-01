@@ -1,0 +1,67 @@
+services:
+  db:
+    image: postgres:${POSTGRES_VERSION:-16-alpine}
+    container_name: guess_game_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-guess_game}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secretpass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - backend_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-guess_game}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PYTHON_VERSION: ${PYTHON_VERSION:-3.12-slim}
+    image: guess-game-backend:${BACKEND_IMAGE_TAG:-1.0.0}
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+    deploy:
+      # Runs 2 backend replicas for NGINX round-robin load balancing
+      replicas: 2
+    networks:
+      - backend_net
+      - frontend_net
+
+  nginx:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NODE_VERSION: ${NODE_VERSION:-18.17.0-alpine}
+        NGINX_VERSION: ${NGINX_VERSION:-1.27-alpine}
+        REACT_APP_BACKEND_URL: /api
+    image: guess-game-frontend:${FRONTEND_IMAGE_TAG:-1.0.0}
+    container_name: guess_game_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - frontend_net
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  # Isolates database from frontend/NGINX network
+  backend_net:
+    driver: bridge
+  frontend_net:
+    driver: bridge
